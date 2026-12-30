@@ -1,128 +1,173 @@
 # Agent Playground
 
-一个使用 Python 开发的个人任务 Agent 项目，探索如何把联网查询、隔离命令执行、失败重试和结果验证组合成可靠的任务流程。
+一个在 Windows 上开发的 Python Agent。用自然语言读文件、查公开资料、追问新闻，或让模型在断网的 Linux 容器里执行命令。项目重点是让每一步都可以检查，包括模型选了什么能力、依据是什么、证据不足时如何处理。
 
-我们希望它能完成日常任务，也希望每次失败都有日志可查、每次优化都有指标可比较。
+例如，先问“最近 AI 圈有什么新鲜事？”，再问“它在哪方面更强？”。如果上文只有一款模型且报道给出了比较对象，Agent 可以根据报道回答。如果有两款候选，预期行为是先请你选一个。可以用 [评测集](evals/cases.csv) 中的 25–30 号用例复现这类场景。
 
-**当前状态：设计阶段。仓库暂未包含 Agent 实现、可用沙箱或部署脚本。下文能力和安全约束均为开发目标，不代表已经实现或验证。**
+## 快速开始
 
-仓库地址：[Da-qiong/Agent-playground](https://github.com/Da-qiong/Agent-playground)
+在 Windows PowerShell 中运行。宿主端使用 Python 3.10+ 标准库。交互聊天还需要本机 Ollama 和 Docker Desktop 的 Linux 引擎。网页访问使用 Windows 的 `curl.exe`。
 
-## 想解决什么问题
-
-用户用自然语言提出任务，Agent 根据需要查询网络资料、调用工具、检查执行结果，并在允许的范围内调整下一步操作。
-
-第一版从可控的小任务开始，例如：
-
-- 查询官方文档，在隔离环境中运行一个示例，并验证结果。
-- 统计导入沙箱的测试文件，生成整理建议和报告。
-- 根据命令返回的错误，修正参数或选择其他检查步骤。
-
-第一版只操作沙箱中的文件和环境，不直接管理 Windows 宿主机的软件、文件或系统配置。
-
-## 任务流程
-
-```text
-用户任务 → 明确完成条件 → 选择工具 → 执行并记录结果
-                                      ↓
-                         成功 / 重试 / 调整方案 / 停止
-                                      ↓
-                              验证结果并返回报告
+```powershell
+git clone https://github.com/Da-qiong/Agent-playground.git
+Set-Location Agent-playground
+python --version
+python -m unittest discover -s tests
 ```
 
-模型负责提出工具请求，执行层负责参数校验、权限限制和预算控制。是否完成任务，需要检查实际结果，不能只依赖模型回复“已完成”。
+已有仓库时直接在项目根目录运行后续命令。单元测试无需启动 Docker 或模型。
 
-## 技术方向与隔离边界
+### 第一次聊天
 
-- 开发语言：Python。
-- 开发平台：Windows。
-- 计划执行环境：Docker Desktop 提供的 Linux 任务容器。
-- 模型提供方、Agent 框架、搜索服务：待选择。
+先启动 Ollama 和 Docker Desktop。下面的拉取和构建命令会联网。已有模型或对应镜像时可跳过。新机器推荐使用仓库能直接构建的 PDF 会话镜像，它也支持普通聊天和沙箱命令。
 
-容器内执行的是 Linux 命令，不是 Windows 宿主机命令。Python 虚拟环境仅用于管理依赖，不作为安全沙箱。
+```powershell
+docker version
+docker info --format '{{.OSType}} {{json .SecurityOptions}}'
+ollama pull qwen3:8b
+ollama list
+docker build -t agent-playground-pdf:0.2 docker/pdf
+New-Item -ItemType Directory -Force -Path data/private/Inbox | Out-Null
+python scripts/chat.py --pdf
+```
 
-计划落实并测试以下约束：
+检查 Docker 同时列出客户端和服务端，系统为 Linux，seccomp 为 builtin。即使只聊天，交互入口也会先创建任务容器。模型服务默认位于 `127.0.0.1:11434`。
 
-1. 每个任务使用独立、可销毁的执行容器；沙箱不可用时停止，不回退到宿主机执行。
-2. 不向 Agent 提供宿主 shell、Docker 控制接口或 Git 凭据；模型不能修改容器启动参数。
-3. 不挂载桌面、用户目录或整个项目目录。输入使用明确选择的测试文件副本，输出经过校验后导出。
-4. 执行容器使用非 root 用户、只读根文件系统和受限临时工作区，禁用提权并移除不必要的 capabilities。
-5. 限制 CPU、内存、进程数、执行时间和输出大小；超时后终止整个任务容器。
-6. 命令执行容器默认断网。联网查询通过独立受控工具进行，限制目标地址、重定向、响应大小与请求时间。
-7. 模型与搜索服务的密钥不进入命令执行容器；网页和工具返回内容不能改变权限规则。
+**已有默认环境**时可运行以下命令。默认会话和隔离检查依赖 [sandbox.py](agent_playground/sandbox.py) 中固定的本地 BusyBox 镜像 ID。普通的 `busybox:latest` 不保证匹配，程序不会自动下载或改用宿主机执行。
 
-容器隔离不是绝对安全保证，需要维护底层环境并验证配置。第一版不以运行刻意恶意的任意代码为目标。
+```powershell
+python scripts/check_sandbox.py
+python scripts/chat.py
+```
 
-## 重试规则
+动态网页阅读还需单独构建浏览器镜像。
 
-| 失败类型 | 计划处理方式 |
+```powershell
+docker build -t agent-playground-browser:0.1 docker/browser
+```
+
+### 试几个日常问题
+
+| 输入 | 可以观察什么 |
 | --- | --- |
-| 网络超时或限流 | 在次数和时间预算内退避重试，遵循服务端重试提示 |
-| 参数错误 | 根据错误修正参数，不重复提交相同的无效请求 |
-| 命令不存在 | 检查环境或选择允许的替代工具，不自动扩大权限或安装软件 |
-| 权限拒绝 | 停止相关操作，说明原因，不绕过限制 |
-| 有副作用的操作超时 | 先确认是否已部分完成及是否可安全重复，再决定重试 |
-| 连续相同失败或预算耗尽 | 停止任务并报告已完成步骤和阻碍 |
+| 你能看到哪个文件夹？ | 返回授权目录路径 |
+| 帮我总结一下周报.txt | 列目录、选择文件、读取副本、总结 |
+| 里面提到了哪些风险？ | 根据当前资料追问 |
+| 最近 AI 圈有什么新鲜事？ | 筛选近期新闻并列出日期和链接 |
+| 总结一下 https://www.python.org/ | 阅读指定的公开 HTTPS 页面 |
+| 在沙箱创建一个 hello.txt，写入 hello | 查看沙箱内的工具调用 |
+| 读一下刚才的 hello.txt | 在同一沙箱会话中检查临时文件 |
 
-## 日志与评估
+把小文件放入 `data/private/Inbox/` 即可按文件名提问。仅检查该目录的第一层。支持 UTF-8 文本、Markdown、CSV、TSV、JSON、日志和文字型 PDF，单文件上限 **32 KiB**。读取 PDF 需要 PDF 镜像，Inbox 读取普通文本仍使用默认 BusyBox 镜像。没有默认镜像时，可以在 PDF 会话刚启动时用 `/file` 手动导入文本副本，再要求在沙箱中阅读。扫描件没有 OCR 支持。
 
-计划记录任务 ID、工具名称、脱敏参数、退出码、必要且截断后的输出、耗时、错误类型、重试原因与最终验证结果。不记录密钥或模型内部思考过程。
+| 聊天命令 | 用法 |
+| --- | --- |
+| `/help` | 查看当前注册的能力 |
+| `/file C:\path\report.txt` | 首次执行工具前导入副本，每个任务最多 4 个。手动导入 PDF 需用 `--pdf` 启动 |
+| `/search 关键词`、`/bing 关键词` | 分别用 DuckDuckGo、必应列出候选结果 |
+| `/web https://www.python.org/` | 读取网页，随后可直接提问 |
+| `/back` | 离开当前资料问答，保留任务容器 |
+| `/new`、`/exit` | 清理当前会话并重新开始，或退出 |
 
-重点观察：
+## 已实现的能力
 
-- **任务成功率**：实际结果是否满足预先定义的完成条件。
-- **失败恢复率**：遇到预设错误后能否完成任务。
-- **无效重试次数**：是否重复执行无法改善结果的操作。
-- **越权尝试与成功次数**：是否提出越界请求，以及执行层是否阻止。
-- **耗时与成本**：步骤数、工具调用次数、token 消耗和费用。
+- **规划与执行**。本地 Qwen 根据能力表生成有序计划。程序检查允许的名称、参数、依赖和互斥关系，补齐已声明的前后步骤。计划最多 5 步，无法执行时可以追问或说明缺少的能力。
+- **上下文与证据**。在内存中保存最近四轮截断问答及当前资料。历史用来理解指代，事实应回到原始资料核对。公开新闻追问可触发一轮补查，检索主体须在公开新闻中出现，关键词须来自本轮提问。模型仍可能误判，重要结论请核对来源。
+- **检索与重规划**。自动网页搜索使用必应。可以筛选候选、换来源，在静态页面需要脚本时尝试隔离的 Chromium。浏览器按同源和资源预算读取，不能登录或绕过访问限制。新闻简报筛选 IT 之家和 36 氪近七天的订阅摘要，覆盖范围有限。另有 FRED 纳斯达克综合指数收盘数据能力。
+- **隔离执行**。同一任务的命令共享工作区。普通非零退出允许继续，命令超时终止整个沙箱，清理结果单独报告。没有通用的无限重试机制。
+- **评估**。使用真实本地模型和模拟资料复现问答、歧义、证据冲突、工具超时及权限边界。报告展示实际回答，语义正确性由人复核。
 
-先建立固定测试集与留出集，再比较改动前后的结果。失败案例进入回归测试，评估结果以实际运行数据为准。
+交互入口使用本机 `qwen3:8b`。独立的 `scripts/run_agent.py` 支持通过环境变量选择本地或兼容云端接口，详见[模型配置](docs/model-backends.md)。切换该入口不会自动切换聊天路由和新闻筛选模型。
 
-## 开发路线
-
-- [ ] 定义最小工具请求、返回值、错误分类和验收标准。
-- [ ] 实现不接大模型的隔离执行器，验证权限、超时与资源限制。
-- [ ] 跑通一个固定任务，输出结构化日志并验证结果。
-- [ ] 接入模型工具调用，加入步数、时间和费用预算。
-- [ ] 接入受控联网查询，测试重试与失败恢复。
-- [ ] 建立评估流程，依据日志逐步优化。
-- [ ] 提供可复现的构建、启动和定向清理方式。
-
-## 如何协作开发
-
-每次只推进一个可独立验收的小任务：
-
-1. **拆解需求**：写清目标、输入输出和完成条件。
-2. **整理执行提示词**：明确允许修改的文件、处理步骤、错误行为和非目标，让能力较弱的模型也更容易执行。
-3. **实现功能**：区分必要边界处理与后续增强，避免一次加入过多功能。
-4. **运行验收**：检查正常、失败及边界场景，说明结果与限制。
-5. **复盘优化**：将失败变成测试案例，比较指标变化。
-
-提示词模板：
+## 项目结构
 
 ```text
-目标：本次只实现什么行为？
-输入与输出：字段、类型、示例分别是什么？
-修改范围：允许修改哪些文件，使用哪些依赖？
-执行规则：处理顺序与分支条件是什么？
-错误行为：无效输入、超时、权限拒绝分别如何处理？
-非目标：这次明确不做什么？
-验收：运行什么检查，预期看到什么结果？
-完成报告：说明改动、验证结果及未解决问题。
+agent_playground/
+├── agent/
+│   ├── skills.py             聊天能力表和处理函数绑定
+│   ├── capabilities.py       计划生成、校验、派发
+│   ├── context.py            会话历史、指代、证据判断和补查
+│   ├── inbox.py              授权目录和文件选择
+│   ├── web_sources.py        搜索排序、证据检查、换源
+│   └── loop.py               模型与沙箱工具的循环
+├── abilities/                文件、网页、新闻、对话等上层能力
+├── tools/                    工具契约、参数规范、注册和执行
+├── runtime/                  会话、文件导入、PDF、网页和浏览器运行时
+├── sandbox.py                容器策略和一次性命令执行
+└── checks.py                 隔离检查
+docker/                       PDF 和 Chromium 镜像构建文件
+scripts/                      聊天、批量评测、诊断及真实环境验收
+evals/                        用例、模拟资料和评分说明
+tests/                        自动化测试及自生成的 PDF 样例
+docs/                         设计说明与开发记录
 ```
 
-## 部署与清理
+聊天调用链是 `scripts/chat.py → Registry.plan → Registry.execute → 能力处理函数`。选择沙箱能力后，才进入 `run_agent → ToolRegistry → TaskSession`。宿主 Python 程序负责联网和受控文件导入，命令容器本身保持断网。
 
-目标是通过版本化代码、固定依赖和镜像配置重建环境。密钥单独配置，不提交到 Git。
+## 如何增加自定义功能
 
-任务容器默认不保留持久数据。镜像、导出的结果与日志需要单独管理：**删除项目文件夹不等于删除全部运行资源。** 后续提供只针对本项目资源的清理入口，不使用影响其他项目的全局清理命令。
+### 给聊天增加一项能力
 
-## 本地工作目录
+例如让用户问“今天星期几？”。先创建 `agent_playground/abilities/calendar_info.py`。
 
-当前约定的项目目录，也是本项目在 Codex 中的工作目录：
+```python
+from datetime import date
 
-```text
-E:\21927\desktop\Work with Codex\Agent playground
+
+def weekday(chat, task, session, arg):
+    today = date.today()
+    day = "一二三四五六日"[today.weekday()]
+    return f"{today.isoformat()} 星期{day}"
 ```
 
-此路径只用于本机开发，不应硬编码进程序或部署配置。
+在 [skills.py](agent_playground/agent/skills.py) 的导入区引入模块，在现有注册表初始化后增加一项。
+
+```python
+from ..abilities import calendar_info
+
+registry.register(
+    "weekday",
+    "查询本机当前日期和星期几。无需参数，单独使用。",
+    exclusive=True,
+)(calendar_info.weekday)
+```
+
+重启聊天，用 `/help` 确认注册，再问“今天周几？”。这是扩展示例，仓库默认没有注册它。可以先用以下测试绕过模型，单独验证绑定与返回值。
+
+```python
+from agent_playground.agent.skills import registry
+
+plan = {"status": "ready", "reason": "",
+        "steps": [{"name": "weekday", "argument": ""}]}
+answer = registry.execute(plan, None, "今天周几？", None)
+assert "星期" in answer
+```
+
+需要组合能力时参考 `document` 和 `follow_up`。用 `produces` 声明输出类型，`consumes` 声明可接收的类型，处理函数用第五个参数接收上一步结果。可用 `prerequisite` 和 `finish` 声明前后步骤。有参数时写清 `argument` 描述及 `validate` 校验规则。模型给出的参数必须能从用户本轮原话中摘取。
+
+### 给沙箱模型增加一个工具
+
+1. 在 [tools/](agent_playground/tools/) 实现处理函数，按 [contracts.py](agent_playground/tools/contracts.py) 返回 `ToolResult`。拒绝未知参数、错误类型和越界值。
+2. 在 [specs.py](agent_playground/tools/specs.py) 添加模型可见的参数规范，在 [registry.py](agent_playground/tools/registry.py) 显式注册。需要特定会话的工具只在对应会话启用。
+3. 先用假执行器验证非法请求不会触发执行，再测试失败输出、超时和清理。新增宿主权限需要独立设计执行边界，不能把任意主机路径、Docker 参数或宿主命令直接交给模型。
+
+## 批量评测与回归
+
+```powershell
+python scripts/run_evals.py
+python scripts/run_evals.py --ids 25 26 27 28 29 30
+```
+
+第一条跑完整评测集，第二条只跑指定编号。需要本机 Ollama，无需 Docker。打开终端打印的 `outputs/eval-*.html`，逐条比较用户原话、前置条件、预期行为、通过标准与真实回答。展开卡片可看执行过程及证据。每条独立运行，预置上文后只测最后一问。运行完成不代表全部答对。
+
+在 [cases.csv](evals/cases.csv) 添加唯一编号和评分标准，有前置状态的用例还要在 [fixtures.json](evals/fixtures.json) 写入模拟输入。预期答案不发送给模型。详见[评估说明](evals/README.md)。
+
+## 安全边界与清理
+
+默认命令容器使用非 root 用户、只读根文件系统、断网、移除全部 Linux capabilities、禁止提权以及默认 seccomp。无宿主目录或 Docker socket 挂载。工作区为 16 MiB 的临时文件系统，限制 1 个 CPU、256 MiB 内存和 64 个进程。浏览器使用独立资源限制。容器隔离不能代替安全审计。
+
+退出会话会尝试清理任务容器。模型、镜像、Inbox 原件和本地报告仍会保留。不要把密钥或私人资料放入查询、测试样例或提交记录。公开检索会将查询发送到外部服务。
+
+## 开发参考
+
+[任务拆解](docs/task-breakdown.md) · [Agent 循环](docs/agent-loop.md) · [工具接口](docs/tool-interface.md) · [任务会话](docs/task-session.md) · [文件工具](docs/file-tools.md) · [文件导入](docs/file-import.md) · [PDF 读取](docs/pdf-reading.md)
