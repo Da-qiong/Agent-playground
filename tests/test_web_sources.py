@@ -77,7 +77,8 @@ class SourceTests(unittest.TestCase):
             assess("query", "page", transport)
 
     @patch("agent_playground.abilities.web.read_web")
-    def test_closes_are_deduplicated_and_calculated(self, read):
+    @patch("agent_playground.abilities.web.series_scope", return_value="latest_five")
+    def test_closes_are_deduplicated_and_calculated(self, scope, read):
         from datetime import date, timedelta
         from agent_playground.abilities.web import index_closes
         today = date.today()
@@ -92,14 +93,15 @@ class SourceTests(unittest.TestCase):
             index_closes(Mock(), "纳斯达克100", None, "")
 
     @patch("agent_playground.abilities.web.web_sources.select")
-    def test_replan_only_for_supported_series(self, select):
+    @patch("agent_playground.abilities.web.series_scope", return_value="latest_five")
+    def test_replan_only_for_supported_series(self, scope, select):
         from agent_playground.agent.web_sources import SourcesExhausted
         select.side_effect = SourcesExhausted("无结果")
         plan = dict(status="ready", reason="", steps=[dict(name="web_search", argument="纳斯达克"),
                     dict(name="web_read", argument=""), dict(name="follow_up", argument="")])
         with patch("agent_playground.abilities.web.read_web", side_effect=ValueError("FRED")) as read:
             with self.assertRaisesRegex(ValueError, "FRED"):
-                registry.execute(plan, Mock(), "最近一周纳斯达克股票的走势", None)
+                registry.execute(plan, Mock(), "最近一周纳斯达克综合指数的走势", None)
             read.assert_called_once_with("https://fred.stlouisfed.org/series/NASDAQCOM")
             with self.assertRaises(SourcesExhausted):
                 registry.execute(plan, Mock(), "最近一周纳斯达克100走势", None)

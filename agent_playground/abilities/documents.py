@@ -1,6 +1,6 @@
 from dataclasses import dataclass
 from ..agent import inbox
-from ..agent.context import Context
+from ..agent.context import Context, ClarificationNeeded
 
 
 def location(chat, task, session, arg):
@@ -33,9 +33,9 @@ def document(chat, task, session, arg, files):
     else:
         choices = inbox.resolve(arg, files.paths)
     if not choices:
-        raise ValueError("Inbox 中没有匹配项，请核对文件名。可选文件：" + "、".join(p.name for p in files.paths[:8]))
+        raise ClarificationNeeded("Inbox 中没有匹配项，请核对文件名。可选文件：" + "、".join(p.name for p in files.paths[:8]))
     if len(choices) > 1:
-        raise ValueError("你想读取哪一份？请指定完整文件名。" + "、".join(p.name for p in choices))
+        raise ClarificationNeeded("你想读取哪一份？请指定完整文件名。" + "、".join(p.name for p in choices))
     path = choices[0]
     print("  读取", ascii(path.name), flush=True)
     return (path.name, *inbox.read_copy(path))

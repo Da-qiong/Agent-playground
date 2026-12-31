@@ -70,17 +70,12 @@ def wire_messages(messages):
 class ChatModel:
     def __init__(self, config: ModelConfig, *, transport=post_json):
         self.config = config
-        self._transport = transport
+        from .gateway import Gateway
+        self.gateway = Gateway(config, transport)
 
     def next_action(self, messages, tools):
-        payload = {"model": self.config.model, "messages": wire_messages(messages),
-                   "stream": False, "tools": [{"type": "function", "function": spec} for spec in tools],
-                   "parallel_tool_calls": False}
-        headers = {}
-        if self.config.backend == "cloud":
-            headers["Authorization"] = "Bearer " + self.config.api_key
-        response = self._transport(self.config.base_url.rstrip("/") + "/chat/completions",
-                                   payload, headers, self.config.timeout_seconds)
+        role = "executor" if tools else "answer"
+        response = self.gateway.request(role, wire_messages(messages), tools=tools)
         try:
             choices = response["choices"]
             if not isinstance(choices, list) or len(choices) != 1:

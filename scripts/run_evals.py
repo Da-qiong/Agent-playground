@@ -16,6 +16,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from scripts.chat import Conversation
+from agent_playground.agent.config import add_model_args, model_args
 from agent_playground.agent import inbox
 from agent_playground.agent.skills import registry
 from agent_playground.abilities import news, web
@@ -33,8 +34,8 @@ def rss(kind, url):
             f"<description>{body}</description><pubDate>{stamp}</pubDate></item></channel></rss>",)
 
 
-def simulate(question, fixture):
-    chat = Conversation()
+def simulate(question, fixture, config=None):
+    chat = Conversation(config)
     if "web" in fixture:
         chat.web = "https://example.org/announcement\n" + fixture["web"]
         if fixture.get("extra"):
@@ -78,7 +79,7 @@ def simulate(question, fixture):
     trace, sep, answer = log.getvalue().partition("Agent> ")
     if not sep:
         trace, _, answer = trace.rstrip().rpartition("\n")
-    return answer.strip(), trace.strip(), chat.web or (chat.document and chat.document[1]) or ""
+    return answer.strip(), trace.strip() + "\nLLM " + json.dumps(chat.model.gateway.stats, ensure_ascii=False), chat.web or (chat.document and chat.document[1]) or ""
 
 
 def load_cases(ids):
@@ -115,7 +116,9 @@ def card(row, fixture, result, seconds):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--ids", nargs="+", default=[], help="只运行指定编号，例如 25 26")
+    add_model_args(parser)
     args = parser.parse_args()
+    config = model_args(parser, args)
     cases = load_cases([i.zfill(2) for i in args.ids])
     folder = ROOT / "outputs"
     folder.mkdir(exist_ok=True)
@@ -123,13 +126,13 @@ def main():
     path = folder / f"eval-{now:%Y%m%d-%H%M%S-%f}.html"
     print(path, flush=True)
     with path.open("x", encoding="utf8") as report:
-        report.write(STYLE + f"<h1>Agent 回答评测</h1>{now:%Y-%m-%d %H:%M} · qwen3:8b · 计划 {len(cases)} 条"
-                     "<p>真实本地模型 · 模拟资料和外部操作 · 每条独立 · 待人工评分</p>")
+        report.write(STYLE + f"<h1>Agent 回答评测</h1>{now:%Y-%m-%d %H:%M} · {config.backend}/{config.protocol} {escape(config.model)} · 计划 {len(cases)} 条"
+                     "<p>真实模型 · 模拟资料和外部操作 · 每条独立 · 待人工评分</p>")
         report.flush()
         for row, fixture in cases:
             start = time.monotonic()
             try:
-                result = simulate(row["用户原话"], fixture)
+                result = simulate(row["用户原话"], fixture, config)
             except Exception as exc:
                 result = ("评测异常 " + type(exc).__name__, "", "")
             report.write(card(row, fixture, result, time.monotonic()-start))

@@ -77,7 +77,16 @@ docker build -t agent-playground-browser:0.1 docker/browser
 - **隔离执行**。同一任务的命令共享工作区。普通非零退出允许继续，命令超时终止整个沙箱，清理结果单独报告。没有通用的无限重试机制。
 - **评估**。使用真实本地模型和模拟资料复现问答、歧义、证据冲突、工具超时及权限边界。报告展示实际回答，语义正确性由人复核。
 
-交互入口使用本机 `qwen3:8b`。独立的 `scripts/run_agent.py` 支持通过环境变量选择本地或兼容云端接口，详见[模型配置](docs/model-backends.md)。切换该入口不会自动切换聊天路由和新闻筛选模型。
+## 切换模型与协议
+
+聊天、单任务和评测入口共用 [LLM Gateway](agent_playground/agent/gateway.py)。不带参数时使用本机 Ollama 原生协议和 `qwen3:8b`。同一次运行的所有角色共享一个服务端，可按角色指定不同模型。
+
+```powershell
+python scripts/chat.py --backend local --protocol ollama --model qwen3:8b
+python scripts/chat.py --backend local --protocol openai --model qwen3:8b
+```
+
+两条命令都访问本机。云端需显式指定 `--backend cloud`、HTTPS 地址、模型及环境变量密钥。查看[模型配置与调用统计](docs/model-backends.md)。输入 `/stats` 可查看当前会话按角色汇总的调用次数、耗时和 Token 用量。
 
 ## 项目结构
 

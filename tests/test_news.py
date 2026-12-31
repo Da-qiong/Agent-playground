@@ -28,7 +28,7 @@ class NewsTests(unittest.TestCase):
     def test_selection_is_bounded(self):
         items = [(datetime.now(timezone.utc), "大模型")]
         for ids in ("[true]", "[1]", "[-1]", "[0,0,0,0]"):
-            transport = Mock(return_value={"done": True, "message": {"content": '{"ids":' + ids + '}'}})
+            transport = Mock(return_value={"done": True, "message": {"content": '{"window":"recent","start":"","end":"","ids":' + ids + '}'}})
             with self.assertRaises(ValueError):
                 news.choose("AI圈", items, transport)
 
@@ -46,7 +46,9 @@ class NewsTests(unittest.TestCase):
         choose.assert_called_once()
 
     @patch.object(news, "fetch")
-    def test_no_unrelated_summary(self, fetch):
+    @patch.object(news, "structured", return_value={"done": True, "message": {
+        "content": '{"window":"recent","start":"","end":"","ids":[]}'}})
+    def test_no_unrelated_summary(self, select, fetch):
         date = format_datetime(datetime.now(timezone.utc))
         fetch.return_value = (feed("最近的手机促销", date),)
         chat = Mock()

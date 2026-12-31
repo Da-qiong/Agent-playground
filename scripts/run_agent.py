@@ -9,19 +9,19 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from agent_playground.agent import run_agent
 from agent_playground.agent.chat_model import ChatModel
-from agent_playground.agent.config import ModelConfig
+from agent_playground.agent.config import add_model_args, model_args
 
 
 def main():
     parser = argparse.ArgumentParser(description="本地/云端模型 + 受限 Docker 工具")
     parser.add_argument("task")
     parser.add_argument("--max-steps", type=int, default=8)
+    add_model_args(parser)
     args = parser.parse_args()
-    try:
-        config = ModelConfig.from_env()
-    except ValueError as exc:
-        parser.error(str(exc))
-    result = run_agent(args.task, ChatModel(config), max_steps=args.max_steps)
+    config = model_args(parser, args)
+    model = ChatModel(config)
+    result = run_agent(args.task, model, max_steps=args.max_steps)
+    result["llm_stats"] = model.gateway.stats
     print(json.dumps(result, ensure_ascii=False, indent=2))
     return 0 if result["status"] == "completed" else 1
 

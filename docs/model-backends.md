@@ -1,69 +1,54 @@
-# 本地模型与云端接口
+# 统一模型调用网关
 
-当前已有模型适配代码和假服务测试，尚未完成真实模型联调。没有下载模型，没有自动安装或启动 Ollama，也没有调用付费接口。
+`scripts/chat.py`、`scripts/run_agent.py` 和 `scripts/run_evals.py` 共享相同的模型参数。聊天和单任务依赖 Docker，评测使用模拟工具。命令行参数优先于同名环境变量，不会写入系统设置。每次启动读取一次配置。
 
-## 先理解职责
+## 本机与 API 切换
 
-```text
-用户任务 → run_agent → ChatModel → 本机 Ollama / 显式指定的云端服务
-                ↓ 工具调用经过格式与参数校验
-          ToolRegistry → TaskSession → 无网络、受限 Docker 容器
-```
-
-模型服务与命令容器分开。模型服务负责生成回答或工具调用，不能绕过注册表直接执行宿主命令。Docker 安全参数保持不变。这个结构暂时不是“所有组件放进一个容器”：Ollama 运行在宿主机，模型文件也存放在宿主机，删除任务容器不会删除模型。
-
-- `agent/config.py`：应用读取环境变量并校验配置；默认本地，云端必须明确提供地址、模型和密钥。配置不能来自模型输出。
-- `agent/chat_model.py`：发送非流式 Chat Completions 请求，将内部消息转换为服务协议，将返回值转换为已有动作；保留工具调用 ID 和结果关联。
-- `scripts/run_agent.py`：真正的模型运行入口；原来的 `demo_agent.py` 仍是预设脚本演示。
-- `tests/test_chat_model.py`：假服务覆盖配置、请求、结果回传、非法响应、工具参数验证、连接错误和清理；无需模型、网络或 Docker。
-
-## 本地启动：下一次联调再做
-
-本机检查发现 RTX 4070 12 GB 显存，Ollama 客户端 0.6.8，服务未运行。建议先更新 Ollama，再尝试 `qwen3:8b`。它支持工具调用，当前 Q4_K_M 模型文件约 5.2 GB；运行时还需要上下文缓存等额外内存。这里尚未验证实际速度、内存占用或工具调用成功率。
-
-更新并启动 Ollama 后，在 PowerShell 执行以下步骤。`pull` 会联网下载数 GB 文件，本次没有执行：
+以下命令假设已在仓库根目录启动 PowerShell。已有 PDF 镜像但没有默认镜像时，给聊天命令追加 `--pdf`。
 
 ```powershell
-ollama --version
-ollama pull qwen3:8b
-ollama list
-
-$env:AGENT_MODEL_BACKEND = 'local'
-$env:AGENT_MODEL_BASE_URL = 'http://127.0.0.1:11434/v1'
-$env:AGENT_MODEL_NAME = 'qwen3:8b'
-$env:AGENT_MODEL_TIMEOUT = '120'
-python scripts/run_agent.py '在工作区创建 hello.txt，写入 hello，然后读取并报告内容。' --max-steps 5
+# 本机 Ollama 原生接口，默认 POST /api/chat
+python scripts/chat.py
+# 保持本机推理，改走 OpenAI Chat Completions 格式
+python scripts/chat.py --backend local --protocol openai --model qwen3:8b
+# 仅规划角色改用另一款已安装且支持结构化输出的模型
+python scripts/chat.py --model qwen3:8b --role-model planner=你的规划模型名
+# 只评测两个用例
+python scripts/run_evals.py --ids 25 26 --protocol ollama
 ```
 
-保持 Ollama 仅监听回环地址，不设置为 `0.0.0.0`。选择已经下载的本地模型，不选云端模型；本地接口地址本身不能证明服务后面的模型一定离线。适配器不发送云端密钥、不自动下载、不自动重试、不自动切换到云端。使用默认配置时无需设置上述环境变量。
+`--backend` 决定请求可以发往哪里。`local` 只接受 HTTP 回环地址，默认端口 11434，忽略残留的 API 密钥。`cloud` 要求显式配置 HTTPS 服务、模型和密钥，只支持 OpenAI 协议。服务地址不含完整操作路径。
 
-## 以后切换云端
+`--protocol` 决定请求和响应的格式。`ollama` 使用原生 format 与工具参数对象。`openai` 在基地址后追加 `/chat/completions`，本机默认基地址为 http://127.0.0.1:11434/v1。服务端须支持非流式 Chat Completions、严格 JSON Schema 结构化输出，沙箱模型还须支持 function calling。仅支持普通聊天的第三方接口可能无法规划任务。没有自动降级或跨服务重试。
 
-当前接口针对支持原生 function tools 的 OpenAI-compatible `/chat/completions` 服务。它不是所有厂商 API 的通用适配器；具体服务仍需联调。服务必须支持 `tools`、`parallel_tool_calls=false`、非流式返回和工具消息回传。
+## 云端示例
+
+将下方地址和模型替换为可信服务的实际值。只在本机提示符中输入密钥，避免把密钥写在命令、仓库或报告里。云端可能接收问题、对话历史、文件内容、网页资料和工具结果，并产生费用。确认资料可外发后再运行。
 
 ```powershell
-$env:AGENT_MODEL_BACKEND = 'cloud'
-$env:AGENT_MODEL_BASE_URL = 'https://你的服务地址/v1'
-$env:AGENT_MODEL_NAME = '支持工具调用的模型名'
-# 在本机安全地设置 AGENT_MODEL_API_KEY，不要写入代码、文档或聊天。
-python scripts/run_agent.py '你的任务'
+$env:AGENT_MODEL_API_KEY = [System.Net.NetworkCredential]::new('', (Read-Host 'API Key' -AsSecureString)).Password
+try {
+    python scripts/chat.py --backend cloud --base-url https://api.openai.com/v1 --model 你的模型名
+} finally {
+    Remove-Item Env:AGENT_MODEL_API_KEY -ErrorAction SilentlyContinue
+}
 ```
 
-密钥只从环境变量读取，通过 Authorization 请求头发送。程序不会加载 `.env` 文件，不打印配置密钥或远端错误正文。切换云端会把任务、导入文件元数据以及工具返回的内容发送给配置的服务；不会自动扫描或上传宿主目录。模型输出仍是不可信数据，不应把真实秘密放入任务工作区。
+| 参数 | 环境变量 | 默认值或约束 |
+| --- | --- | --- |
+| --backend | AGENT_MODEL_BACKEND | local 或 cloud |
+| --protocol | AGENT_MODEL_PROTOCOL | 本机默认 ollama，云端默认 openai |
+| --base-url | AGENT_MODEL_BASE_URL | 云端必须指定，含版本路径，不带查询或凭据 |
+| --model | AGENT_MODEL_NAME | 本机默认 qwen3:8b，云端必须指定 |
+| --role-model planner=模型名 | AGENT_MODEL_PLANNER | 可重复传入不同角色，未指定则继承默认模型 |
+| 仅环境变量 | AGENT_MODEL_API_KEY | 只在云端的 Authorization 请求头使用 |
+| 仅环境变量 | AGENT_MODEL_TIMEOUT | 每次请求超时秒数，1 至 300，默认 120 |
 
-## 明确的边界
+角色包括 planner（规划）、plan_reviewer（复核）、context_resolver（追问）、reranker（搜索排序）、evaluator（网页判断）、news_selector（新闻筛选）、executor（沙箱决策）和 answer（回答与文件总结）。角色环境变量名使用 AGENT_MODEL_ 加大写角色名。所有角色共用同一协议、地址和凭据，不能在一轮中混用云端和本地。
 
-- 本地地址只接受 HTTP 字面回环地址；云端必须 HTTPS。请求禁用重定向和系统代理，避免请求或密钥被意外转发。需要代理的环境目前不支持。
-- 默认 socket 超时为 120 秒（可设 1–300 秒），响应最多读取 1 MiB。这是连接/读取等待超时，不是整个模型请求的严格墙钟期限；持续缓慢返回仍可能延长总耗时。任务目前只有步数预算，没有总时长、费用或 token 预算。
-- 每次只允许一个工具调用；多个调用、缺失 ID、非法 JSON、长度截断、拒绝或空响应都停止，且不执行这些响应中的命令。
-- 命令参数仍由原工具层校验；模型连接失败由循环记录为 `model_error`，随后结束会话并清理。清理失败仍单独报告。
-- 没有增加网络工具、宿主命令工具或自动重试。模型接口联网与工具容器禁止联网是两条独立边界。
-- 假服务测试通过不代表本地模型已部署，也不代表任务成功率已经验证。真实验收应记录模型版本、耗时、工具失败数、任务结果与最终清理状态。
+## 实现与诊断
 
-## 下一次任务可以这样写 prompt
-
-> 在 Windows 上完成本地 Ollama 联调。先确认更新后的版本、服务仅监听回环地址以及可用显存。使用 qwen3:8b；下载前说明大小。通过现有 scripts/run_agent.py 完成“创建文件→读取文件→回答”的任务，保留工具日志和清理结果。失败时区分连接错误、协议错误、模型动作错误与工具错误，不扩大 Docker 权限，不自动切换云端。记录一次基线结果，不以模型口头声明代替任务验收。
-
-这个拆法把“软件安装”“协议适配”“Agent 效果评估”分别验收。小模型更容易完成边界清晰、输入输出明确的任务。
-
-参考：[Ollama 兼容接口](https://docs.ollama.com/api/openai-compatibility)、[Qwen3 8B 模型](https://ollama.com/library/qwen3:8b)。
+- `config.py` 解析并验证参数。`gateway.py` 选择模型、转换协议、汇总指标。每轮路由通过 ContextVar 绑定当前对话网关，结束或抛错时恢复。直接构造旧接口 ChatModel(ModelConfig()) 仍使用原有的本地 OpenAI 兼容协议，三个脚本都通过参数解析器启动。
+- `chat_model.py` 负责 HTTP 传输、内部消息转换和动作校验。禁用自动重定向和环境代理。工具调用仍经过 ToolRegistry 校验，切换模型不改变 Docker 权限。
+- 聊天输入 /stats 查看当前会话，/new 后重新计数。单任务输出 llm_stats，评测报告在每个用例的执行过程展示统计。calls 为请求次数，errors 为网关传输或响应解析错误，elapsed_ms 为累计毫秒。input_tokens 和 output_tokens 仅累计服务端提供的用量，usage_missing 表示成功返回但缺少用量的次数。业务层拒绝计划不计入网关错误。未自动估算价格。
+- 使用 python -m unittest discover -s tests 运行离线测试。不要用真实密钥测试不受信任的端点。
