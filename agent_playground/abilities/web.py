@@ -1,4 +1,5 @@
 from ..agent import web_sources
+from ..agent.trace import progress
 from ..runtime.web import read_web
 from ..runtime.browser import render
 
@@ -133,7 +134,7 @@ def read_equity(chat, task, issuer, symbol):
     import subprocess
 
     query = f"{issuer} {symbol} historical daily closing prices"
-    print("  重规划 → 查询公司股票", issuer, symbol, flush=True)
+    progress("  重规划 → 查询公司股票", issuer, symbol, flush=True)
     question = (f"目标仅为 {issuer}（股票代码 {symbol}）个股。{task}。"
                 "须有覆盖所问时间的逐日日期和收盘价，不能用指数、其他股票或实时单点报价代替。")
     try:

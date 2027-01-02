@@ -46,6 +46,15 @@ python scripts/chat.py
 docker build -t agent-playground-browser:0.1 docker/browser
 ```
 
+### 怎么看决策日志
+
+使用 `python scripts/chat.py` 输入自然语言问题。每轮的 `[LOG]` 从 01 开始编号，末尾单独显示“最终回答”或“本轮未完成”。交互日志默认只显示在终端。
+
+- 先看 `model.planner` 返回的初稿，再看 `validate.planner`。模型选择了某项能力，仍需通过参数和组合校验。
+- 如果进入独立复核，对照 `model.plan_reviewer`、`route.plan` 和 `validate.dispatch` 看最终采用哪个计划。
+- 进入 `ability.sandbox` 后，`model.executor` 选择工具或生成回答。`sandbox.tool` 记录工具结果。参数校验失败也会有工具结果，判断命令是否执行还要核对 execution 和退出码。
+- 日志只记录可观察的结构化决策、动作和结果摘要。字符串最多预览 400 个字符，常见凭据格式会遮盖。命令、参数和输出仍可能包含私人内容，分享前请检查。
+
 ### 试几个日常问题
 
 | 输入 | 可以观察什么 |

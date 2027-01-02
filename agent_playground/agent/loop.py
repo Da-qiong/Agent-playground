@@ -7,6 +7,7 @@ from copy import deepcopy
 from ..runtime import SessionCleanupError, SessionState, TaskSession
 from ..tools import ToolRegistry
 from .model import Model
+from .trace import record
 
 SYSTEM = (
     "你是受限任务助手。每次只调用一个工具，或给出最终回答。"
@@ -74,6 +75,7 @@ def run_agent(task: str, model: Model, *, session_factory=TaskSession,
             report["status"] = "step_limit"
             for step in range(1, max_steps + 1):
                 report["metrics"]["model_calls"] += 1
+                record("sandbox.loop", "请求下一步", step=step, limit=max_steps)
                 try:
                     proposed = model.next_action(deepcopy(messages), registry.definitions())
                 except Exception as exc:
@@ -93,10 +95,20 @@ def run_agent(task: str, model: Model, *, session_factory=TaskSession,
                     report.update(status="completed", answer=action["text"])
                     break
                 used_ids.add(action["call_id"])
+                record("sandbox.dispatch", "提交工具校验与分发", step=step, name=action["name"])
                 result = registry.dispatch({k: v for k, v in action.items() if k != "type"})
                 report["metrics"]["tool_calls"] += 1
                 report["metrics"]["tool_failures"] += int(not result.ok)
                 event["tool_result"] = observation(result)
+                data = result.data or {}
+                fields = ("lines_returned", "has_more", "size_bytes", "truncated")
+                if action["name"] == "run_command":
+                    fields = ("exit_code", "timed_out", "stdout", "stderr")
+                execution = data.get("execution")
+                record("sandbox.tool", "工具返回", step=step, name=action["name"], ok=result.ok,
+                       execution=execution.get("status") if isinstance(execution, dict) else None,
+                       error=result.error.code.value if result.error else None,
+                       result={k: data[k] for k in fields if k in data})
                 messages.append({"role": "tool", "content": deepcopy(event["tool_result"])})
                 if session.state != SessionState.ACTIVE:
                     report["status"] = "session_aborted"

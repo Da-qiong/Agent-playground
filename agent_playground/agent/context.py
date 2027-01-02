@@ -5,6 +5,7 @@ import subprocess
 from datetime import date
 
 from .gateway import structured
+from .trace import progress
 from .chat_model import ModelTransportError
 from . import web_sources
 from ..abilities import web
@@ -110,7 +111,7 @@ baseline 是资料或问题中逐字出现的比较对象（例如前代），�
                 or re.search(r"不要|别搜|不联网|不要联网|仅根据|只根据|仅看|只看|不许|禁止|隐私|机密", task)):
             return False
         query = subject + " " + keyword
-        print("  重规划 → 补查公开资料", query, flush=True)
+        progress("  重规划 → 补查公开资料", query, flush=True)
         try:
             results = web_sources.select(query, web.read_web)
             extra = web_sources.read_candidates(results, web.read_web, task=f"依据原文回答{subject}的{keyword}表现如何，有哪些具体数据？")
@@ -143,7 +144,7 @@ baseline 是资料或问题中逐字出现的比较对象（例如前代），�
         if (action == "search" and subject and len(quote) >= 4 and quote in self.web
                 and (not keyword or keyword not in task)):
             action = "answer"
-        print("  证据判断", action, flush=True)
+        progress("  证据判断", action, flush=True)
         unresolved = bool(decision["subjects"] and decision["question"].strip()) and not subjects
         if action == "clarify" or unresolved:
             return decision["question"].strip()[:240] or "请问你指的是哪个具体对象？"

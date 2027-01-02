@@ -9,6 +9,7 @@ from urllib.parse import urlsplit
 
 from ..runtime.web import Page, fetch
 from ..agent.gateway import structured
+from ..agent.trace import progress
 
 FEEDS = {"IT之家": "https://www.ithome.com/rss/", "36氪": "https://www.36kr.com/feed"}
 
@@ -91,11 +92,11 @@ def digest(chat, task, session, arg):
         try:
             rows = entries(fetch(url, feed=True)[0], publisher, now)
             available += 1
-            print("  检索", publisher, len(rows), "条近期报道", flush=True)
+            progress("  检索", publisher, len(rows), "条近期报道", flush=True)
             for row in rows:
                 pool.setdefault(row[1], row)
         except (ValueError, OSError, ET.ParseError, subprocess.TimeoutExpired):
-            print("  订阅源不可用", publisher, flush=True)
+            progress("  订阅源不可用", publisher, flush=True)
     if not available:
         raise ValueError("所有新闻源获取失败，无法核实近期动态。")
     candidates = sorted(pool.values(), reverse=True)[:100]

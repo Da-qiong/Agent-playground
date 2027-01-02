@@ -7,6 +7,7 @@ from uuid import uuid4
 
 from .chat_model import ModelResponseError, post_json
 from .config import ModelConfig
+from .trace import record
 
 _active = ContextVar("llm_gateway", default=None)
 
@@ -108,6 +109,9 @@ class Gateway:
                                                 elapsed_ms=0, input_tokens=0, output_tokens=0,
                                                 usage_missing=0))
         stat["calls"] += 1
+        path = "model." + role
+        record(path, "请求", model=payload["model"],
+               tools=[t.get("name") for t in tools or [] if isinstance(t, dict)])
         start = monotonic()
         try:
             data = (transport or self.transport)(url, payload, headers, cfg.timeout_seconds)
@@ -117,14 +121,21 @@ class Gateway:
                 raise ModelResponseError("Incomplete or invalid model response") from None
             usage = data if native else data.get("usage") or {}
             keys = ("prompt_eval_count", "eval_count") if native else ("prompt_tokens", "completion_tokens")
+            info = {"ms": round((monotonic() - start) * 1000)}
             if isinstance(usage, dict) and all(type(usage.get(k)) is int for k in keys):
                 stat["input_tokens"] += usage[keys[0]]
                 stat["output_tokens"] += usage[keys[1]]
+                info.update(input_tokens=usage[keys[0]], output_tokens=usage[keys[1]])
             else:
                 stat["usage_missing"] += 1
+            if schema is not None:
+                info["decision"] = json.loads(result["message"]["content"])
+            record(path, "返回", **info)
             return result
-        except Exception:
+        except Exception as exc:
             stat["errors"] += 1
+            record(path, "请求失败", error=type(exc).__name__,
+                   ms=round((monotonic() - start) * 1000))
             raise
         finally:
             stat["elapsed_ms"] += round((monotonic() - start) * 1000)

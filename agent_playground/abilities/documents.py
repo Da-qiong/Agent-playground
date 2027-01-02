@@ -1,5 +1,6 @@
 from dataclasses import dataclass
 from ..agent import inbox
+from ..agent.trace import progress
 from ..agent.context import Context, ClarificationNeeded
 
 
@@ -37,7 +38,7 @@ def document(chat, task, session, arg, files):
     if len(choices) > 1:
         raise ClarificationNeeded("你想读取哪一份？请指定完整文件名。" + "、".join(p.name for p in choices))
     path = choices[0]
-    print("  读取", ascii(path.name), flush=True)
+    progress("  读取", ascii(path.name), flush=True)
     return (path.name, *inbox.read_copy(path))
 
 

@@ -4,6 +4,7 @@ import subprocess
 from urllib.parse import urlsplit
 
 from .gateway import structured
+from .trace import progress
 from ..runtime.web import NeedsBrowser
 
 
@@ -51,7 +52,7 @@ def select(query, search):
         if attempt or len(keyword) < 2 or keyword not in original or keyword == original:
             break
         query = keyword
-        print("  搜索结果偏题，改用原查询中的主题词", query, flush=True)
+        progress("  搜索结果偏题，改用原查询中的主题词", query, flush=True)
     raise SourcesExhausted("没有相关搜索结果，请把主题词放在前面或提供公开网页链接。")
 
 
@@ -91,9 +92,9 @@ def read_candidates(results, reader, *, browser=None, task="", direct=False):
         if len(seen) >= 3:
             break
         if seen:
-            print("  重规划 → 换来源", flush=True)
+            progress("  重规划 → 换来源", flush=True)
         seen.add(host)
-        print("  读取来源", ascii(host), flush=True)
+        progress("  读取来源", ascii(host), flush=True)
         current = reader
         while True:
             try:
@@ -111,13 +112,13 @@ def read_candidates(results, reader, *, browser=None, task="", direct=False):
                 else:
                     action = "answer"
                 if action == "answer":
-                    print("  已读取", ascii(url), flush=True)
+                    progress("  已读取", ascii(url), flush=True)
                     return page
                 reason = "页面仍需加载" if action == "render" else "正文不足以回答当前问题"
-            print("  来源不可用", "".join(c for c in reason[:100] if c.isprintable()), flush=True)
+            progress("  来源不可用", "".join(c for c in reason[:100] if c.isprintable()), flush=True)
             if action == "render" and browser is not None and current is not browser and renders < 1:
                 renders += 1
-                print("  重规划 web_read → browser_read，保留原链接", flush=True)
+                progress("  重规划 web_read → browser_read，保留原链接", flush=True)
                 current = browser
                 continue
             failures.append(f"{host} {reason[:100]}")

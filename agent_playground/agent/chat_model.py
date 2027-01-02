@@ -6,6 +6,7 @@ from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_ope
 
 from .config import ModelConfig
 from .loop import validate_action
+from .trace import record
 
 MAX_RESPONSE_BYTES = 1024 * 1024
 
@@ -96,6 +97,12 @@ class ChatModel:
                 if choice["finish_reason"] != "stop":
                     raise ValueError("Missing tool call")
                 action = {"type": "final", "text": message["content"]}
-            return validate_action(action)
+            checked = validate_action(action)
         except (KeyError, TypeError, ValueError, UnicodeError):
+            record("model." + role, "动作格式无效，未执行")
             raise ModelResponseError("Invalid model action; nothing executed") from None
+        if checked["type"] == "tool_call":
+            record("model." + role, "请求工具", name=checked["name"], arguments=checked["arguments"])
+        else:
+            record("model." + role, "生成回答", chars=len(checked["text"]))
+        return checked
